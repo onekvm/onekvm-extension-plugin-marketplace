@@ -1,6 +1,6 @@
 (() => {
   const runtime = window.OneKVMPluginUI.v1
-  const { computed, defineComponent, h, nextTick, onMounted, ref, watch } = runtime.vue
+  const { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } = runtime.vue
   const {
     NAlert, NButton, NCard, NEmpty, NForm, NFormItem, NInput, NModal, NProgress, NSelect, NSpin, NSwitch, NTabPane, NTabs, NTag,
     useDialog, useMessage,
@@ -387,7 +387,12 @@
 .plugin-marketplace-log-details > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .plugin-marketplace-log-details pre { height: min(220px, 32vh); min-height: 120px; margin: 6px 0 0; padding: 10px; overflow: auto; border: 1px solid var(--border); background: var(--secondary); color: var(--foreground); font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-marketplace-log-details p { font-size: 11px; color: var(--muted-foreground); }
-.plugin-marketplace-loading-log pre { height: auto; min-height: 0; max-height: min(220px, 32vh); }
+.plugin-marketplace-catalog-spin .n-spin-body { max-width: calc(100% - 16px); width: 28rem; }
+.plugin-marketplace-catalog-spin .n-spin-description { width: 100%; text-align: center; }
+.plugin-marketplace-catalog-spin .plugin-marketplace-loading-log { margin-top: 6px; background: var(--card); }
+.plugin-marketplace-catalog-spin:has(.plugin-marketplace-loading-log[open]) { min-height: min(310px, 50vh); }
+.plugin-marketplace-loading-log { min-width: 0; }
+.plugin-marketplace-loading-log pre { text-align: start; height: auto; min-height: 0; max-height: min(220px, 32vh); }
 .plugin-marketplace-page { display: grid; gap: 10px; }
 .plugin-marketplace-heading {
   display: flex;
@@ -925,8 +930,10 @@
         ref: spin,
         class: 'plugin-marketplace-catalog-spin',
         show: props.show,
-        description: props.description || undefined,
-      }, slots)
+      }, {
+        default: slots.default,
+        description: () => [props.description, slots.log?.()],
+      })
     },
   })
 
@@ -951,6 +958,8 @@
       const loading = ref(false)
       const checkingUpdates = ref(false)
       const loadLog = ref([])
+      const commandLog = ref('')
+      const logOpen = ref(false)
       let loadSequence = 0
       const saving = ref(false)
       const togglingKey = ref('')
@@ -1060,6 +1069,7 @@
         checkingUpdates.value = showSpinner && refresh
         error.value = ''
         loadLog.value = []
+        commandLog.value = ''
         function log(line) {
           if (sequence === loadSequence) {
             loadLog.value.push(`[${((performance.now() - started) / 1000).toFixed(1)} s] ${line}`)
@@ -1079,17 +1089,32 @@
           }
         }
 
-        log(refresh ? labels.checkingUpdates : labels.loadingPackages)
-        log(labels.loadingSources)
+        async function listPackages() {
+          log(`→ list_packages (refresh=${refresh})`)
+          let response = await props.host.invoke('list_packages', { refresh, icon_urls: true, watch: true })
+          while (response?.load_id && sequence === loadSequence) {
+            commandLog.value = response.command_log || ''
+            await new Promise((resolve) => window.setTimeout(resolve, 400))
+            if (sequence !== loadSequence) return null
+            response = await props.host.invoke('list_packages', { load_id: response.load_id })
+          }
+          if (sequence !== loadSequence) return null
+          commandLog.value = response?.command_log || ''
+          if (response?.load_error) throw new Error(response.load_error)
+          return response
+        }
         try {
           const [packageResult, sourceResult] = await Promise.allSettled([
             loadStep(labels.packagesTab,
-              () => props.host.invoke('list_packages', { refresh, icon_urls: true }),
+              listPackages,
               (response) => formatLabel(labels.packagesReceived, {
                 count: Array.isArray(response?.packages) ? response.packages.length : 0,
               })),
             loadStep(labels.sourcesTab,
-              () => props.host.invoke('list_sources'),
+              () => {
+                log('→ list_sources')
+                return props.host.invoke('list_sources')
+              },
               (response) => {
                 const list = Array.isArray(response?.sources) ? response.sources : []
                 return formatLabel(labels.sourcesReceived, {
@@ -1147,7 +1172,7 @@
           if (refreshError && !sourceProblems.value.length) error.value = refreshError
           catalogLoaded.value = true
         } catch (reason) {
-          error.value = reason instanceof Error ? reason.message : String(reason)
+          if (sequence === loadSequence) error.value = reason instanceof Error ? reason.message : String(reason)
         } finally {
           if (sequence === loadSequence) {
             loading.value = false
@@ -1450,6 +1475,19 @@
       }
 
       onMounted(loadAll)
+      onBeforeUnmount(() => { loadSequence++ })
+
+      function renderLoadLog() {
+        if (!loadLog.value.length) return null
+        return h('details', {
+          class: 'plugin-marketplace-log-details plugin-marketplace-loading-log',
+          open: logOpen.value,
+          onToggle: (event) => { if (event.currentTarget.isConnected) logOpen.value = event.currentTarget.open },
+        }, [
+          h('summary', null, labels.loadingLog),
+          h('pre', { tabindex: 0 }, [...loadLog.value, commandLog.value].filter(Boolean).join('\n')),
+        ])
+      }
 
       function openDetails(entry) {
         detailsEntry.value = entry
@@ -1878,13 +1916,6 @@
 
       return () => h('section', { class: 'plugin-marketplace-page' }, [
         error.value ? h(NAlert, { type: 'error', showIcon: false }, { default: () => error.value }) : null,
-        loadLog.value.length ? h('details', {
-          key: loadSequence,
-          class: 'plugin-marketplace-log-details plugin-marketplace-loading-log',
-        }, [
-          h('summary', null, labels.loadingLog),
-          h('pre', { tabindex: 0 }, loadLog.value.join('\n')),
-        ]) : null,
         renderDetailsModal(),
         renderInstallerModal(),
         renderSourceEditor(),
@@ -1958,10 +1989,12 @@
                       sourceProblems.value.map((problem) => h('div', { key: `${problem.builtin}:${problem.key}` }, problem.text))),
                   })
                   : null,
+                !loading.value ? renderLoadLog() : null,
                 h(CatalogSpin, {
                   show: loading.value,
                   description: checkingUpdates.value ? labels.checkingUpdates : labels.loadingPackages,
                 }, {
+                  log: renderLoadLog,
                   default: () => (
                     showEmptyPackages.value
                       ? h(NEmpty, { description: packages.value.length ? labels.emptyFiltered : labels.emptyPackages })
@@ -1984,7 +2017,9 @@
                     default: () => labels.addSource,
                   }),
                 ]),
+                !loading.value ? renderLoadLog() : null,
                 h(CatalogSpin, { show: loading.value, description: labels.loadingSources }, {
+                  log: renderLoadLog,
                   default: () => (
                     showEmptySources.value
                       ? h(NEmpty, { description: labels.emptySources })
