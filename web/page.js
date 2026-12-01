@@ -1,6 +1,6 @@
 (() => {
   const runtime = window.OneKVMPluginUI.v1
-  const { computed, defineComponent, h, nextTick, onMounted, ref, watch } = runtime.vue
+  const { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } = runtime.vue
   const {
     NAlert, NButton, NCard, NEmpty, NForm, NFormItem, NInput, NModal, NProgress, NSelect, NSpin, NSwitch, NTabPane, NTabs, NTag,
     useDialog, useMessage,
@@ -109,6 +109,15 @@
       loadingPackages: '正在載入外掛…',
       loadingSources: '正在載入軟體包源…',
       checkingUpdates: '正在檢查更新…',
+      loadingLog: '載入日誌',
+      packagesReceived: '已取得 {count} 個外掛',
+      sourcesReceived: '已取得 {count} 個軟體包源，其中 {enabled} 個已啟用',
+      loadStepFailed: '{step}載入失敗：{reason}',
+      lastFeedUpdate: '最近一次軟體包索引更新：{status}',
+      feedUpdateRunning: '進行中',
+      feedUpdateSucceeded: '成功',
+      feedUpdateFailed: '失敗',
+      sourceUpdated: '索引已更新',
       sourceProblem: '{name}：{reason}',
       feedNotPublished: '尚未發布適用於目前系統版本的外掛，顯示的是上次取得的清單',
       sourceNotFound: '位址不存在（HTTP 404），請檢查 src 內容',
@@ -208,6 +217,15 @@
       loadingPackages: '正在加载插件…',
       loadingSources: '正在加载软件包源…',
       checkingUpdates: '正在检查更新…',
+      loadingLog: '加载日志',
+      packagesReceived: '已获取 {count} 个插件',
+      sourcesReceived: '已获取 {count} 个软件包源，其中 {enabled} 个已启用',
+      loadStepFailed: '{step}加载失败：{reason}',
+      lastFeedUpdate: '最近一次软件包索引更新：{status}',
+      feedUpdateRunning: '进行中',
+      feedUpdateSucceeded: '成功',
+      feedUpdateFailed: '失败',
+      sourceUpdated: '索引已更新',
       sourceProblem: '{name}：{reason}',
       feedNotPublished: '尚未发布适用于当前系统版本的插件，显示的是上次获取的列表',
       sourceNotFound: '地址不存在（HTTP 404），请检查 src 内容',
@@ -307,6 +325,15 @@
       loadingPackages: 'Loading extensions…',
       loadingSources: 'Loading package sources…',
       checkingUpdates: 'Checking for updates…',
+      loadingLog: 'Loading log',
+      packagesReceived: 'Extensions received: {count}',
+      sourcesReceived: 'Package sources received: {count} ({enabled} enabled)',
+      loadStepFailed: 'Could not load {step}: {reason}',
+      lastFeedUpdate: 'Most recent package index update: {status}',
+      feedUpdateRunning: 'in progress',
+      feedUpdateSucceeded: 'succeeded',
+      feedUpdateFailed: 'failed',
+      sourceUpdated: 'Index updated',
       sourceProblem: '{name}: {reason}',
       feedNotPublished: 'No extensions are published for this system version yet; showing the last list received',
       sourceNotFound: 'Address not found (HTTP 404); check the src content',
@@ -360,6 +387,12 @@
 .plugin-marketplace-log-details > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .plugin-marketplace-log-details pre { height: min(220px, 32vh); min-height: 120px; margin: 6px 0 0; padding: 10px; overflow: auto; border: 1px solid var(--border); background: var(--secondary); color: var(--foreground); font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-marketplace-log-details p { font-size: 11px; color: var(--muted-foreground); }
+.plugin-marketplace-catalog-spin .n-spin-body { max-width: calc(100% - 16px); width: 28rem; }
+.plugin-marketplace-catalog-spin .n-spin-description { width: 100%; text-align: center; }
+.plugin-marketplace-catalog-spin .plugin-marketplace-loading-log { margin-top: 6px; background: var(--card); }
+.plugin-marketplace-catalog-spin:has(.plugin-marketplace-loading-log[open]) { min-height: min(310px, 50vh); }
+.plugin-marketplace-loading-log { min-width: 0; }
+.plugin-marketplace-loading-log pre { text-align: start; height: auto; min-height: 0; max-height: min(220px, 32vh); }
 .plugin-marketplace-page { display: grid; gap: 10px; }
 .plugin-marketplace-heading {
   display: flex;
@@ -897,8 +930,10 @@
         ref: spin,
         class: 'plugin-marketplace-catalog-spin',
         show: props.show,
-        description: props.description || undefined,
-      }, slots)
+      }, {
+        default: slots.default,
+        description: () => [props.description, slots.log?.()],
+      })
     },
   })
 
@@ -922,6 +957,10 @@
       const editor = ref(blankDraft())
       const loading = ref(false)
       const checkingUpdates = ref(false)
+      const loadLog = ref([])
+      const commandLog = ref('')
+      const logOpen = ref(false)
+      let loadSequence = 0
       const saving = ref(false)
       const togglingKey = ref('')
       const busyPackage = ref('')
@@ -969,23 +1008,24 @@
       })
       const showEmptyPackages = computed(() => !loading.value && filteredPackages.value.length === 0)
       const showEmptySources = computed(() => !loading.value && sources.value.length === 0)
-      const sourceProblems = computed(() => {
+      const sourceResults = computed(() => {
         const results = Array.isArray(feedUpdate.value?.sources) ? feedUpdate.value.sources : []
-        return results.filter((result) => result && result.ok === false).map((result) => {
+        return results.filter((result) => typeof result?.ok === 'boolean').map((result) => {
           const key = String(result.key || '')
           const builtin = Boolean(result.builtin)
           const entry = sources.value.find((source) => source.key === key)
           const name = builtin ? labels.builtinSource : (entry?.name || key)
-          const reason = {
+          const reason = result.ok ? labels.sourceUpdated : ({
             not_found: builtin ? labels.feedNotPublished : labels.sourceNotFound,
             unreachable: labels.sourceUnreachable,
             server_error: labels.sourceServerError,
             certificate: labels.sourceCertificate,
             rejected: labels.sourceRejected,
-          }[result.failure] || labels.sourceFailed
-          return { key, builtin, reason, text: formatLabel(labels.sourceProblem, { name, reason }) }
+          }[result.failure] || labels.sourceFailed)
+          return { key, builtin, ok: result.ok, reason, text: formatLabel(labels.sourceProblem, { name, reason }) }
         })
       })
+      const sourceProblems = computed(() => sourceResults.value.filter((result) => !result.ok))
       function sourceProblem(entry) {
         return sourceProblems.value.find((problem) => (
           entry.builtin ? problem.builtin : (!problem.builtin && problem.key === entry.key)
@@ -1023,14 +1063,71 @@
       })
 
       async function loadAll(showSpinner = true, refresh = false) {
-        if (showSpinner) loading.value = true
+        const sequence = ++loadSequence
+        const started = performance.now()
+        loading.value = showSpinner
         checkingUpdates.value = showSpinner && refresh
         error.value = ''
+        loadLog.value = []
+        commandLog.value = ''
+        function log(line) {
+          if (sequence === loadSequence) {
+            loadLog.value.push(`[${((performance.now() - started) / 1000).toFixed(1)} s] ${line}`)
+          }
+        }
+        async function loadStep(step, invoke, received) {
+          try {
+            const response = await invoke()
+            log(received(response))
+            return response
+          } catch (reason) {
+            log(formatLabel(labels.loadStepFailed, {
+              step,
+              reason: reason instanceof Error ? reason.message : String(reason),
+            }))
+            throw reason
+          }
+        }
+
+        async function listPackages() {
+          log(`→ list_packages (refresh=${refresh})`)
+          let response = await props.host.invoke('list_packages', { refresh, icon_urls: true, watch: true })
+          while (response?.load_id && sequence === loadSequence) {
+            commandLog.value = response.command_log || ''
+            await new Promise((resolve) => window.setTimeout(resolve, 400))
+            if (sequence !== loadSequence) return null
+            response = await props.host.invoke('list_packages', { load_id: response.load_id })
+          }
+          if (sequence !== loadSequence) return null
+          commandLog.value = response?.command_log || ''
+          if (response?.load_error) throw new Error(response.load_error)
+          return response
+        }
         try {
-          const [packageResponse, sourceResponse] = await Promise.all([
-            props.host.invoke('list_packages', { refresh, icon_urls: true }),
-            props.host.invoke('list_sources'),
+          const [packageResult, sourceResult] = await Promise.allSettled([
+            loadStep(labels.packagesTab,
+              listPackages,
+              (response) => formatLabel(labels.packagesReceived, {
+                count: Array.isArray(response?.packages) ? response.packages.length : 0,
+              })),
+            loadStep(labels.sourcesTab,
+              () => {
+                log('→ list_sources')
+                return props.host.invoke('list_sources')
+              },
+              (response) => {
+                const list = Array.isArray(response?.sources) ? response.sources : []
+                return formatLabel(labels.sourcesReceived, {
+                  count: list.length,
+                  enabled: list.filter((source) => source?.enabled !== false).length,
+                })
+              }),
           ])
+          if (sequence !== loadSequence) return
+          if (packageResult.status === 'rejected') throw packageResult.reason
+          if (sourceResult.status === 'rejected') throw sourceResult.reason
+          const packageResponse = packageResult.value
+          const sourceResponse = sourceResult.value
           const list = Array.isArray(packageResponse?.packages) ? packageResponse.packages : []
           packages.value = list.map((item) => ({
             id: String(item?.id || ''),
@@ -1062,13 +1159,25 @@
             ? packageResponse.feed_update
             : null
           const refreshError = typeof packageResponse?.refresh_error === 'string' ? packageResponse.refresh_error : ''
+          const update = feedUpdate.value
+          const updateStatus = {
+            running: labels.feedUpdateRunning,
+            succeeded: labels.feedUpdateSucceeded,
+            failed: labels.feedUpdateFailed,
+          }[update?.state]
+          if (updateStatus) log(formatLabel(labels.lastFeedUpdate, { status: updateStatus }))
+          for (const result of sourceResults.value) log(result.text)
+          const updateError = refreshError || update?.error
+          if (typeof updateError === 'string' && updateError) log(updateError)
           if (refreshError && !sourceProblems.value.length) error.value = refreshError
           catalogLoaded.value = true
         } catch (reason) {
-          error.value = reason instanceof Error ? reason.message : String(reason)
+          if (sequence === loadSequence) error.value = reason instanceof Error ? reason.message : String(reason)
         } finally {
-          if (showSpinner) loading.value = false
-          checkingUpdates.value = false
+          if (sequence === loadSequence) {
+            loading.value = false
+            checkingUpdates.value = false
+          }
         }
       }
 
@@ -1366,6 +1475,19 @@
       }
 
       onMounted(loadAll)
+      onBeforeUnmount(() => { loadSequence++ })
+
+      function renderLoadLog() {
+        if (!loadLog.value.length) return null
+        return h('details', {
+          class: 'plugin-marketplace-log-details plugin-marketplace-loading-log',
+          open: logOpen.value,
+          onToggle: (event) => { if (event.currentTarget.isConnected) logOpen.value = event.currentTarget.open },
+        }, [
+          h('summary', null, labels.loadingLog),
+          h('pre', { tabindex: 0 }, [...loadLog.value, commandLog.value].filter(Boolean).join('\n')),
+        ])
+      }
 
       function openDetails(entry) {
         detailsEntry.value = entry
@@ -1867,10 +1989,12 @@
                       sourceProblems.value.map((problem) => h('div', { key: `${problem.builtin}:${problem.key}` }, problem.text))),
                   })
                   : null,
+                !loading.value ? renderLoadLog() : null,
                 h(CatalogSpin, {
                   show: loading.value,
                   description: checkingUpdates.value ? labels.checkingUpdates : labels.loadingPackages,
                 }, {
+                  log: renderLoadLog,
                   default: () => (
                     showEmptyPackages.value
                       ? h(NEmpty, { description: packages.value.length ? labels.emptyFiltered : labels.emptyPackages })
@@ -1893,7 +2017,9 @@
                     default: () => labels.addSource,
                   }),
                 ]),
+                !loading.value ? renderLoadLog() : null,
                 h(CatalogSpin, { show: loading.value, description: labels.loadingSources }, {
+                  log: renderLoadLog,
                   default: () => (
                     showEmptySources.value
                       ? h(NEmpty, { description: labels.emptySources })
