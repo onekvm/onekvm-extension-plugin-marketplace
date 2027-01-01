@@ -391,6 +391,7 @@
   box-sizing: border-box;
   height: clamp(92px, 24vh, 160px);
   min-height: 0;
+  background: transparent;
   border-radius: var(--radius, 6px);
   overscroll-behavior: contain;
 }
@@ -453,8 +454,7 @@
   box-sizing: border-box;
   max-width: 100%;
   padding: 8px 14px;
-  border-radius: var(--radius, 6px);
-  background: var(--card);
+  background: transparent;
   text-align: center;
 }
 /* The visible bottom is half a scrollport below the spinner's center. */
@@ -469,8 +469,7 @@
 .plugin-marketplace-tab-body[aria-busy="true"] .plugin-marketplace-loading-log > summary {
   margin-inline-start: auto;
   padding-inline: 8px;
-  border-radius: var(--radius, 6px);
-  background: var(--card);
+  background: transparent;
   color: var(--primary);
   pointer-events: auto;
 }
@@ -481,6 +480,10 @@
   margin: 0;
   max-height: calc(var(--plugin-marketplace-spinner-room) - var(--plugin-marketplace-spinner-gap) - 100% - 20px);
   pointer-events: auto;
+}
+/* Keep stale rows from competing with the text in the transparent log. */
+.plugin-marketplace-loading-log[open] ~ .plugin-marketplace-catalog-spin > .n-spin-content--spinning {
+  opacity: 0.1;
 }
 .plugin-marketplace-list {
   margin: 0;
