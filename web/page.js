@@ -1,6 +1,6 @@
 (() => {
   const runtime = window.OneKVMPluginUI.v1
-  const { computed, defineComponent, h, nextTick, onMounted, ref, watch } = runtime.vue
+  const { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } = runtime.vue
   const {
     NAlert, NButton, NCard, NEmpty, NForm, NFormItem, NInput, NModal, NProgress, NSelect, NSpin, NSwitch, NTabPane, NTabs, NTag,
     useDialog, useMessage,
@@ -109,6 +109,15 @@
       loadingPackages: '正在載入外掛…',
       loadingSources: '正在載入軟體包源…',
       checkingUpdates: '正在檢查更新…',
+      loadingLog: '載入日誌',
+      packagesReceived: '已取得 {count} 個外掛',
+      sourcesReceived: '已取得 {count} 個軟體包源，其中 {enabled} 個已啟用',
+      loadStepFailed: '{step}載入失敗：{reason}',
+      lastFeedUpdate: '最近一次軟體包索引更新：{status}',
+      feedUpdateRunning: '進行中',
+      feedUpdateSucceeded: '成功',
+      feedUpdateFailed: '失敗',
+      sourceUpdated: '索引已更新',
       sourceProblem: '{name}：{reason}',
       feedNotPublished: '尚未發布適用於目前系統版本的外掛，顯示的是上次取得的清單',
       sourceNotFound: '位址不存在（HTTP 404），請檢查 src 內容',
@@ -208,6 +217,15 @@
       loadingPackages: '正在加载插件…',
       loadingSources: '正在加载软件包源…',
       checkingUpdates: '正在检查更新…',
+      loadingLog: '加载日志',
+      packagesReceived: '已获取 {count} 个插件',
+      sourcesReceived: '已获取 {count} 个软件包源，其中 {enabled} 个已启用',
+      loadStepFailed: '{step}加载失败：{reason}',
+      lastFeedUpdate: '最近一次软件包索引更新：{status}',
+      feedUpdateRunning: '进行中',
+      feedUpdateSucceeded: '成功',
+      feedUpdateFailed: '失败',
+      sourceUpdated: '索引已更新',
       sourceProblem: '{name}：{reason}',
       feedNotPublished: '尚未发布适用于当前系统版本的插件，显示的是上次获取的列表',
       sourceNotFound: '地址不存在（HTTP 404），请检查 src 内容',
@@ -307,6 +325,15 @@
       loadingPackages: 'Loading extensions…',
       loadingSources: 'Loading package sources…',
       checkingUpdates: 'Checking for updates…',
+      loadingLog: 'Loading log',
+      packagesReceived: 'Extensions received: {count}',
+      sourcesReceived: 'Package sources received: {count} ({enabled} enabled)',
+      loadStepFailed: 'Could not load {step}: {reason}',
+      lastFeedUpdate: 'Most recent package index update: {status}',
+      feedUpdateRunning: 'in progress',
+      feedUpdateSucceeded: 'succeeded',
+      feedUpdateFailed: 'failed',
+      sourceUpdated: 'Index updated',
       sourceProblem: '{name}: {reason}',
       feedNotPublished: 'No extensions are published for this system version yet; showing the last list received',
       sourceNotFound: 'Address not found (HTTP 404); check the src content',
@@ -360,10 +387,22 @@
 .plugin-marketplace-log-details > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .plugin-marketplace-log-details pre { height: min(220px, 32vh); min-height: 120px; margin: 6px 0 0; padding: 10px; overflow: auto; border: 1px solid var(--border); background: var(--secondary); color: var(--foreground); font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-marketplace-log-details p { font-size: 11px; color: var(--muted-foreground); }
-.plugin-marketplace-page { display: grid; gap: 10px; }
+.plugin-marketplace-loading-log pre {
+  box-sizing: border-box;
+  height: clamp(92px, 24vh, 160px);
+  min-height: 0;
+  border-radius: var(--radius, 6px);
+  overscroll-behavior: contain;
+}
+.plugin-marketplace-page {
+  container: marketplace / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
 .plugin-marketplace-heading {
   display: flex;
-  min-height: 28px;
+  min-height: 36px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -378,6 +417,7 @@
 }
 .plugin-marketplace-storage-meter {
   display: grid;
+  min-width: 0;
   width: 210px;
   gap: 5px;
 }
@@ -404,10 +444,43 @@
   align-items: center;
   gap: 6px;
 }
-.plugin-marketplace-tab-body { display: grid; gap: 10px; padding-top: 2px; }
-.plugin-marketplace-catalog-spin { min-height: 84px; }
+.plugin-marketplace-tab-body { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 2px; }
+.plugin-marketplace-catalog-spin.n-spin-container { position: static; min-height: 84px; }
 .plugin-marketplace-catalog-spin.n-spin-container > .n-spin-body {
   top: var(--plugin-marketplace-spinner-top, 50%);
+  z-index: 1;
+  pointer-events: none;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: var(--radius, 6px);
+  background: var(--card);
+  text-align: center;
+}
+/* The visible bottom is half a scrollport below the spinner's center. */
+.plugin-marketplace-tab-body[aria-busy="true"] .plugin-marketplace-loading-log {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 8px;
+  bottom: calc(100% - var(--plugin-marketplace-spinner-top, 50%) - var(--plugin-marketplace-spinner-room, 50%) + 8px);
+  width: auto;
+  pointer-events: none;
+}
+.plugin-marketplace-tab-body[aria-busy="true"] .plugin-marketplace-loading-log > summary {
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  border-radius: var(--radius, 6px);
+  background: var(--card);
+  color: var(--primary);
+  pointer-events: auto;
+}
+.plugin-marketplace-tab-body[aria-busy="true"] .plugin-marketplace-loading-log pre {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 6px);
+  margin: 0;
+  max-height: calc(var(--plugin-marketplace-spinner-room) - var(--plugin-marketplace-spinner-gap) - 100% - 20px);
+  pointer-events: auto;
 }
 .plugin-marketplace-list {
   margin: 0;
@@ -442,7 +515,7 @@
   height: 20px;
   object-fit: contain;
 }
-.plugin-marketplace-identity { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.plugin-marketplace-identity { display: grid; min-width: 0; flex: 1; gap: 2px; overflow-wrap: anywhere; }
 .plugin-marketplace-identity > div { display: flex; min-width: 0; align-items: center; gap: 7px; }
 .plugin-marketplace-identity > .plugin-marketplace-version {
   display: block;
@@ -469,7 +542,15 @@
   align-items: center;
   gap: 3px;
 }
-.plugin-marketplace-installer { width: min(500px, calc(100vw - 28px)); }
+.plugin-marketplace-installer.n-modal {
+  /* Anchor the top of the card when the installation log grows. */
+  --installer-top: max(14px, 50dvh - 260px);
+  align-self: flex-start;
+  margin-top: var(--installer-top);
+  width: min(500px, calc(100vw - 28px));
+  max-height: calc(100dvh - var(--installer-top) - 14px);
+}
+.plugin-marketplace-installer > .n-card-content { overflow-y: auto; }
 .plugin-marketplace-installer-stage { display: grid; gap: 16px; min-height: 220px; }
 .plugin-marketplace-installer-enable { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; font-size: 13px; }
 .plugin-marketplace-installer-preview { display: flex; align-items: center; gap: 14px; }
@@ -526,8 +607,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  min-height: 250px;
+  gap: 10px;
+  min-height: 240px;
   text-align: center;
 }
 .plugin-marketplace-installer-centered > strong { color: var(--foreground); font-size: 16px; }
@@ -540,7 +621,7 @@
   align-self: stretch;
   margin-inline: auto;
 }
-.plugin-marketplace-installer-actions { display: flex; width: 100%; align-items: center; justify-content: flex-end; gap: 8px; }
+.plugin-marketplace-installer-actions { display: flex; width: 100%; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .plugin-marketplace-details-action { margin-right: auto; }
 .plugin-marketplace-indeterminate {
   position: relative;
@@ -564,6 +645,8 @@
 }
 .plugin-marketplace-source {
   display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 8px;
   padding: 12px;
   background: var(--card);
@@ -651,7 +734,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
 }
-@media (max-width: 760px) {
+@container marketplace (max-width: 680px) {
   .plugin-marketplace-heading {
     align-items: stretch;
     flex-direction: column;
@@ -660,12 +743,67 @@
   .plugin-marketplace-heading > .n-button {
     width: 100%;
   }
-  .plugin-marketplace-storage-meter { width: 100%; }
-  .plugin-marketplace-catalog-tools { grid-template-columns: 1fr 1fr; }
+  .plugin-marketplace-heading-meta { justify-content: flex-end; }
+  .plugin-marketplace-heading-meta .n-button { flex-shrink: 0; }
+  .plugin-marketplace-storage-meter { width: auto; flex: 1; }
+  .plugin-marketplace-catalog-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plugin-marketplace-catalog-tools > .n-input { grid-column: 1 / -1; }
   .plugin-marketplace-filter-count { grid-column: 1 / -1; text-align: left; }
+  .plugin-marketplace-row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    align-items: start;
+    padding: 12px;
+  }
+  .plugin-marketplace-icon { width: 24px; height: 24px; }
+  .plugin-marketplace-identity { grid-column: 2 / -1; gap: 6px; }
+  .plugin-marketplace-identity > div { flex-wrap: wrap; }
+  .plugin-marketplace-identity strong { white-space: normal; }
+  .plugin-marketplace-row > .n-tag { grid-column: 1 / 3; align-self: center; justify-self: start; }
+  .plugin-marketplace-actions-inline { flex-wrap: wrap; justify-content: flex-end; }
+  .plugin-marketplace-source-header { flex-direction: column; }
+  .plugin-marketplace-source-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .plugin-marketplace-source-actions > .n-switch { margin-right: auto; }
+}
+@container marketplace (max-width: 460px) {
+  /* Reserve the meter's wrapped label while the storage figures load. */
+  .plugin-marketplace-heading-meta { min-height: calc(2lh + 10px); }
+  .plugin-marketplace-storage { white-space: normal; text-wrap: balance; }
+  .plugin-marketplace-row { grid-template-columns: 24px minmax(0, 1fr); }
+  .plugin-marketplace-actions-inline { grid-column: 1 / -1; }
+}
+@container marketplace (max-width: 280px) {
+  .plugin-marketplace-heading-meta { min-height: calc(3lh + 10px); }
+}
+@media (max-width: 760px) {
   .plugin-marketplace-source-editor-actions { justify-content: stretch; }
   .plugin-marketplace-source-editor-actions .n-button { flex: 1; }
+}
+@media (max-height: 520px) {
+  .plugin-marketplace-installer-stage { gap: 8px; min-height: 200px; }
+  .plugin-marketplace-installer-icon { width: 36px; height: 36px; flex-basis: 36px; border-radius: 10px; }
+}
+@media (max-height: 560px) {
+  .plugin-marketplace-catalog-spin.n-spin-container > .n-spin-body {
+    flex-direction: row;
+    gap: 8px;
+    padding-block: 4px;
+  }
+  .plugin-marketplace-catalog-spin .n-spin-body .n-spin-description { margin-top: 0; }
+}
+@media (max-height: 420px) {
+  /* Leave room below each disclosure for its output in a split view. */
+  .plugin-marketplace-loading-log { order: -1; }
+  .plugin-marketplace-loading-log pre { height: clamp(60px, 20dvh, 84px); padding-block: 6px; }
+  .plugin-marketplace-installer > .n-card-content { display: flex; flex-direction: column; }
+  .plugin-marketplace-installer-stage { min-height: 0; flex-shrink: 0; }
+  .plugin-marketplace-installer > .n-card-content > details { order: -1; margin-bottom: 6px; flex-shrink: 0; }
+  .plugin-marketplace-installer .install-log-terminal,
+  .plugin-marketplace-installer .install-log-fallback,
+  .plugin-marketplace-installer .plugin-marketplace-log-details pre {
+    min-height: 0;
+    height: clamp(56px, 25dvh, 100px);
+  }
 }
 `]
 
@@ -849,46 +987,52 @@
       const spin = ref(null)
       watch([() => props.show, spin], ([show, instance], _previous, onCleanup) => {
         const element = instance?.$el
-        if (!show || !element) return
+        const pane = element?.parentElement
+        if (!show || !pane) return
         let frame = 0
         const clippingParents = []
-        for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        for (let parent = pane.parentElement; parent; parent = parent.parentElement) {
           if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(parent).overflowY)) {
             clippingParents.push(parent)
           }
         }
         function updatePosition() {
           frame = 0
-          const rect = element.getBoundingClientRect()
-          let top = Math.max(0, rect.top)
-          let bottom = Math.min(window.innerHeight, rect.bottom)
+          // The tab may be empty or many screens tall. Only the host's visible
+          // scrollport determines the center, never the list or the log.
+          let top = 0
+          let bottom = window.innerHeight
           for (const parent of clippingParents) {
             const bounds = parent.getBoundingClientRect()
             const contentTop = bounds.top + parent.clientTop
             top = Math.max(top, contentTop)
             bottom = Math.min(bottom, contentTop + parent.clientHeight)
           }
-          // Follow the viewport center, keeping the indicator inside the visible list.
           if (bottom > top) {
-            const halfHeight = (element.querySelector('.n-spin-body')?.offsetHeight || 0) / 2
-            const center = bottom - top < halfHeight * 2
-              ? (top + bottom) / 2
-              : Math.max(top + halfHeight, Math.min(window.innerHeight / 2, bottom - halfHeight))
-            element.style.setProperty('--plugin-marketplace-spinner-top', `${center - rect.top}px`)
+            const center = (top + bottom) / 2
+            const offset = center - pane.getBoundingClientRect().top
+            const gap = (indicator?.offsetHeight || 0) / 2
+            pane.style.setProperty('--plugin-marketplace-spinner-top', `${offset}px`)
+            pane.style.setProperty('--plugin-marketplace-spinner-gap', `${gap}px`)
+            pane.style.setProperty('--plugin-marketplace-spinner-room', `${bottom - center}px`)
           }
         }
         function schedulePosition() {
           if (!frame) frame = window.requestAnimationFrame(updatePosition)
         }
+        const indicator = element.querySelector('.n-spin-body')
         const observer = new ResizeObserver(schedulePosition)
-        observer.observe(element)
+        if (indicator) observer.observe(indicator)
+        observer.observe(pane)
         for (const parent of clippingParents) observer.observe(parent)
-        window.addEventListener('scroll', schedulePosition, true)
+        for (const parent of clippingParents) parent.addEventListener('scroll', schedulePosition)
+        window.addEventListener('scroll', schedulePosition)
         window.addEventListener('resize', schedulePosition)
-        schedulePosition()
+        updatePosition()
         onCleanup(() => {
           observer.disconnect()
-          window.removeEventListener('scroll', schedulePosition, true)
+          for (const parent of clippingParents) parent.removeEventListener('scroll', schedulePosition)
+          window.removeEventListener('scroll', schedulePosition)
           window.removeEventListener('resize', schedulePosition)
           if (frame) window.cancelAnimationFrame(frame)
         })
@@ -897,8 +1041,10 @@
         ref: spin,
         class: 'plugin-marketplace-catalog-spin',
         show: props.show,
-        description: props.description || undefined,
-      }, slots)
+      }, {
+        default: slots.default,
+        description: () => props.description,
+      })
     },
   })
 
@@ -922,6 +1068,18 @@
       const editor = ref(blankDraft())
       const loading = ref(false)
       const checkingUpdates = ref(false)
+      const loadLog = ref([])
+      const commandLog = ref('')
+      const logOpen = ref(false)
+      const logOutput = ref(null)
+      const logText = computed(() => [...loadLog.value, commandLog.value].filter(Boolean).join('\n'))
+      watch([logText, logOpen], async () => {
+        const output = logOutput.value
+        if (!logOpen.value || !output || output.scrollHeight - output.clientHeight - output.scrollTop > 24) return
+        await nextTick()
+        if (output.isConnected) output.scrollTop = output.scrollHeight
+      })
+      let loadSequence = 0
       const saving = ref(false)
       const togglingKey = ref('')
       const busyPackage = ref('')
@@ -929,6 +1087,7 @@
       const detailsEntry = ref(null)
       const detailsOpen = ref(false)
       const installerPhase = ref('idle')
+      const installerOpen = ref(false)
       const installerEntry = ref(null)
       const installerEnableAfterInstall = ref(true)
       const installerCanEnable = computed(() => installerEntry.value && !installerEntry.value.installed
@@ -969,23 +1128,24 @@
       })
       const showEmptyPackages = computed(() => !loading.value && filteredPackages.value.length === 0)
       const showEmptySources = computed(() => !loading.value && sources.value.length === 0)
-      const sourceProblems = computed(() => {
+      const sourceResults = computed(() => {
         const results = Array.isArray(feedUpdate.value?.sources) ? feedUpdate.value.sources : []
-        return results.filter((result) => result && result.ok === false).map((result) => {
+        return results.filter((result) => typeof result?.ok === 'boolean').map((result) => {
           const key = String(result.key || '')
           const builtin = Boolean(result.builtin)
           const entry = sources.value.find((source) => source.key === key)
           const name = builtin ? labels.builtinSource : (entry?.name || key)
-          const reason = {
+          const reason = result.ok ? labels.sourceUpdated : ({
             not_found: builtin ? labels.feedNotPublished : labels.sourceNotFound,
             unreachable: labels.sourceUnreachable,
             server_error: labels.sourceServerError,
             certificate: labels.sourceCertificate,
             rejected: labels.sourceRejected,
-          }[result.failure] || labels.sourceFailed
-          return { key, builtin, reason, text: formatLabel(labels.sourceProblem, { name, reason }) }
+          }[result.failure] || labels.sourceFailed)
+          return { key, builtin, ok: result.ok, reason, text: formatLabel(labels.sourceProblem, { name, reason }) }
         })
       })
+      const sourceProblems = computed(() => sourceResults.value.filter((result) => !result.ok))
       function sourceProblem(entry) {
         return sourceProblems.value.find((problem) => (
           entry.builtin ? problem.builtin : (!problem.builtin && problem.key === entry.key)
@@ -1023,14 +1183,71 @@
       })
 
       async function loadAll(showSpinner = true, refresh = false) {
-        if (showSpinner) loading.value = true
+        const sequence = ++loadSequence
+        const started = performance.now()
+        loading.value = showSpinner
         checkingUpdates.value = showSpinner && refresh
         error.value = ''
+        loadLog.value = []
+        commandLog.value = ''
+        function log(line) {
+          if (sequence === loadSequence) {
+            loadLog.value.push(`[${((performance.now() - started) / 1000).toFixed(1)} s] ${line}`)
+          }
+        }
+        async function loadStep(step, invoke, received) {
+          try {
+            const response = await invoke()
+            log(received(response))
+            return response
+          } catch (reason) {
+            log(formatLabel(labels.loadStepFailed, {
+              step,
+              reason: reason instanceof Error ? reason.message : String(reason),
+            }))
+            throw reason
+          }
+        }
+
+        async function listPackages() {
+          log(`→ list_packages (refresh=${refresh})`)
+          let response = await props.host.invoke('list_packages', { refresh, icon_urls: true, watch: true })
+          while (response?.load_id && sequence === loadSequence) {
+            commandLog.value = response.command_log || ''
+            await new Promise((resolve) => window.setTimeout(resolve, 400))
+            if (sequence !== loadSequence) return null
+            response = await props.host.invoke('list_packages', { load_id: response.load_id })
+          }
+          if (sequence !== loadSequence) return null
+          commandLog.value = response?.command_log || ''
+          if (response?.load_error) throw new Error(response.load_error)
+          return response
+        }
         try {
-          const [packageResponse, sourceResponse] = await Promise.all([
-            props.host.invoke('list_packages', { refresh, icon_urls: true }),
-            props.host.invoke('list_sources'),
+          const [packageResult, sourceResult] = await Promise.allSettled([
+            loadStep(labels.packagesTab,
+              listPackages,
+              (response) => formatLabel(labels.packagesReceived, {
+                count: Array.isArray(response?.packages) ? response.packages.length : 0,
+              })),
+            loadStep(labels.sourcesTab,
+              () => {
+                log('→ list_sources')
+                return props.host.invoke('list_sources')
+              },
+              (response) => {
+                const list = Array.isArray(response?.sources) ? response.sources : []
+                return formatLabel(labels.sourcesReceived, {
+                  count: list.length,
+                  enabled: list.filter((source) => source?.enabled !== false).length,
+                })
+              }),
           ])
+          if (sequence !== loadSequence) return
+          if (packageResult.status === 'rejected') throw packageResult.reason
+          if (sourceResult.status === 'rejected') throw sourceResult.reason
+          const packageResponse = packageResult.value
+          const sourceResponse = sourceResult.value
           const list = Array.isArray(packageResponse?.packages) ? packageResponse.packages : []
           packages.value = list.map((item) => ({
             id: String(item?.id || ''),
@@ -1062,13 +1279,25 @@
             ? packageResponse.feed_update
             : null
           const refreshError = typeof packageResponse?.refresh_error === 'string' ? packageResponse.refresh_error : ''
+          const update = feedUpdate.value
+          const updateStatus = {
+            running: labels.feedUpdateRunning,
+            succeeded: labels.feedUpdateSucceeded,
+            failed: labels.feedUpdateFailed,
+          }[update?.state]
+          if (updateStatus) log(formatLabel(labels.lastFeedUpdate, { status: updateStatus }))
+          for (const result of sourceResults.value) log(result.text)
+          const updateError = refreshError || update?.error
+          if (typeof updateError === 'string' && updateError) log(updateError)
           if (refreshError && !sourceProblems.value.length) error.value = refreshError
           catalogLoaded.value = true
         } catch (reason) {
-          error.value = reason instanceof Error ? reason.message : String(reason)
+          if (sequence === loadSequence) error.value = reason instanceof Error ? reason.message : String(reason)
         } finally {
-          if (showSpinner) loading.value = false
-          checkingUpdates.value = false
+          if (sequence === loadSequence) {
+            loading.value = false
+            checkingUpdates.value = false
+          }
         }
       }
 
@@ -1104,12 +1333,13 @@
 
       function closeInstaller() {
         if (installerPhase.value === 'installing') return
-        installerPhase.value = 'idle'
-        installerError.value = ''
+        installerOpen.value = false
       }
 
       function afterInstallerLeave() {
-        if (installerPhase.value !== 'idle') return
+        if (installerOpen.value) return
+        installerPhase.value = 'idle'
+        installerError.value = ''
         installerEntry.value = null
         installerProgress.value = idleProgress()
       }
@@ -1120,6 +1350,7 @@
         installerError.value = ''
         installerProgress.value = idleProgress()
         installerPhase.value = 'confirm'
+        installerOpen.value = true
       }
 
       function sleep(ms) {
@@ -1366,6 +1597,23 @@
       }
 
       onMounted(loadAll)
+      onBeforeUnmount(() => { loadSequence++ })
+
+      function renderLoadLog() {
+        if (!loadLog.value.length) return null
+        return h('details', {
+          class: 'plugin-marketplace-log-details plugin-marketplace-loading-log',
+          open: logOpen.value,
+          onToggle: (event) => { if (event.currentTarget.isConnected) logOpen.value = event.currentTarget.open },
+        }, [
+          h('summary', null, labels.loadingLog),
+          h('pre', { ref: logOutput, tabindex: 0 }, logText.value),
+        ])
+      }
+
+      function renderError() {
+        return error.value ? h(NAlert, { type: 'error', showIcon: false }, { default: () => error.value }) : null
+      }
 
       function openDetails(entry) {
         detailsEntry.value = entry
@@ -1402,12 +1650,12 @@
       function renderInstallerModal() {
         const phase = installerPhase.value
         const entry = installerEntry.value
+        if (!entry) return null
         const installing = phase === 'installing'
-        const updating = Boolean(entry?.update_available)
-        const versions = entry ? packageVersions(entry) : { current: '', latest: '' }
-        const show = phase !== 'idle'
+        const updating = entry.update_available
+        const versions = packageVersions(entry)
         let body = null
-        if (entry && phase === 'installing') {
+        if (installing) {
           const progress = installerProgress.value
           const progressPhase = progress.phase || 'prepare'
           const percent = progress.percent
@@ -1452,7 +1700,7 @@
               }, [h('span')]),
             determinate ? h('span', null, `${percent}%`) : null,
           ])
-        } else if (entry && phase === 'success') {
+        } else if (phase === 'success') {
           const name = packageDisplayName(entry)
           body = h('div', { class: 'plugin-marketplace-installer-stage plugin-marketplace-installer-centered' }, [
             h('span', { class: 'plugin-marketplace-installer-icon plugin-marketplace-installer-success' }, [
@@ -1468,7 +1716,7 @@
               : installerCanEnable.value && !installerEnableAfterInstall.value ? labels.installCompleteDisabledDescription
                 : labels.installCompleteDescription, { name, ...versions })),
           ])
-        } else if (entry) {
+        } else {
           const localized = localizedFields(entry)
           const name = packageDisplayName(entry)
           body = h('div', { class: 'plugin-marketplace-installer-stage' }, [
@@ -1500,48 +1748,46 @@
           ])
         }
         const footerButtons = []
-        if (entry && phase === 'confirm') {
+        if (phase === 'confirm') {
           footerButtons.push(
             renderDetailsButton(entry, true),
             h(NButton, { onClick: closeInstaller }, { default: () => labels.cancel }),
             h(NButton, { type: 'primary', onClick: runInstallerInstall }, { default: () => updating ? labels.update : labels.install }),
           )
-        } else if (entry && phase === 'success') {
+        } else if (phase === 'success') {
           footerButtons.push(
             h(NButton, { type: 'primary', onClick: closeInstaller }, { default: () => labels.done }),
           )
         }
         return h(NModal, {
-          show,
+          show: installerOpen.value,
           maskClosable: !installing,
           closeOnEsc: !installing,
           autoFocus: false,
           onUpdateShow: (next) => { if (!next) closeInstaller() },
           onAfterLeave: afterInstallerLeave,
         }, {
-          default: () => entry
-            ? h(NCard, {
-              class: 'plugin-marketplace-installer',
-              title: updating ? labels.updateConfirmTitle : labels.installConfirmTitle,
-              closable: !installing,
-              bordered: false,
-              size: 'small',
-              role: 'dialog',
-              'aria-modal': 'true',
-              onClose: closeInstaller,
-            }, {
-              default: () => [
-                body,
-                phase !== 'confirm' || installerError.value
-                  ? h(InstallLogDetails, {
-                    log: installerProgress.value.log || installerError.value,
-                    truncated: installerProgress.value.log_truncated,
-                    failed: Boolean(installerError.value),
-                  }) : null,
-              ],
-              footer: () => h('div', { class: 'plugin-marketplace-installer-actions' }, footerButtons),
-            })
-            : null,
+          default: () => h(NCard, {
+            class: 'plugin-marketplace-installer',
+            title: updating ? labels.updateConfirmTitle : labels.installConfirmTitle,
+            closable: !installing,
+            bordered: false,
+            size: 'small',
+            role: 'dialog',
+            'aria-modal': 'true',
+            onClose: closeInstaller,
+          }, {
+            default: () => [
+              body,
+              phase !== 'confirm' || installerError.value
+                ? h(InstallLogDetails, {
+                  log: installerProgress.value.log || installerError.value,
+                  truncated: installerProgress.value.log_truncated,
+                  failed: Boolean(installerError.value),
+                }) : null,
+            ],
+            footer: () => h('div', { class: 'plugin-marketplace-installer-actions' }, footerButtons),
+          }),
         })
       }
 
@@ -1793,7 +2039,6 @@
       }
 
       return () => h('section', { class: 'plugin-marketplace-page' }, [
-        error.value ? h(NAlert, { type: 'error', showIcon: false }, { default: () => error.value }) : null,
         renderDetailsModal(),
         renderInstallerModal(),
         renderSourceEditor(),
@@ -1805,10 +2050,7 @@
         }, {
           default: () => [
             h(NTabPane, { name: 'packages', tab: labels.packagesTab }, {
-              default: () => h('div', { class: 'plugin-marketplace-tab-body' }, [
-                catalogLoaded.value && !hasEnabledSource.value
-                  ? h(NAlert, { type: 'warning', showIcon: false }, { default: () => labels.noPackageSource })
-                  : null,
+              default: () => h('div', { class: 'plugin-marketplace-tab-body', 'aria-busy': loading.value }, [
                 h('header', { class: 'plugin-marketplace-heading' }, [
                   h('span', null, labels.packagesDescription),
                   h('div', { class: 'plugin-marketplace-heading-meta' }, [
@@ -1861,6 +2103,11 @@
                     total: packages.value.length,
                   })),
                 ]),
+                renderLoadLog(),
+                renderError(),
+                catalogLoaded.value && !hasEnabledSource.value
+                  ? h(NAlert, { type: 'warning', showIcon: false }, { default: () => labels.noPackageSource })
+                  : null,
                 sourceProblems.value.length
                   ? h(NAlert, { type: 'warning', showIcon: false }, {
                     default: () => h('div', { class: 'plugin-marketplace-source-problems' },
@@ -1880,7 +2127,7 @@
               ]),
             }),
             h(NTabPane, { name: 'sources', tab: labels.sourcesTab }, {
-              default: () => h('div', { class: 'plugin-marketplace-tab-body' }, [
+              default: () => h('div', { class: 'plugin-marketplace-tab-body', 'aria-busy': loading.value }, [
                 h('header', { class: 'plugin-marketplace-heading' }, [
                   h('span', null, labels.sourcesDescription),
                   h(NButton, {
@@ -1893,6 +2140,8 @@
                     default: () => labels.addSource,
                   }),
                 ]),
+                renderLoadLog(),
+                renderError(),
                 h(CatalogSpin, { show: loading.value, description: labels.loadingSources }, {
                   default: () => (
                     showEmptySources.value
